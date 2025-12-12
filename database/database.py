@@ -1,26 +1,31 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import List
+from typing import Generator, List
 
+from config import DB_PATH, DATA_DIR
 from models.models import AccountConfig
 
-DATA_DIR = Path("data")
+# Ensure data directory exists
 DATA_DIR.mkdir(exist_ok=True)
-DB_PATH = DATA_DIR / "youtube.db"
 
 
-def get_connection() -> sqlite3.Connection:
+@contextmanager
+def get_connection() -> Generator[sqlite3.Connection, None, None]:
+    """Context manager for database connections"""
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
-    return conn
-
-
-def init_database() -> None:
-    """Khởi tạo database và tạo bảng nếu chưa có"""
-    conn = get_connection()
     try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _init_database() -> None:
+    """Initialize database tables if not exists"""
+    with get_connection() as conn:
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS accounts (
@@ -35,15 +40,15 @@ def init_database() -> None:
             """
         )
         conn.commit()
-    finally:
-        conn.close()
+
+
+# Initialize database on module import
+_init_database()
 
 
 def load_accounts() -> List[AccountConfig]:
-    """Load tất cả tài khoản từ database"""
-    init_database()
-    conn = get_connection()
-    try:
+    """Load all accounts from database"""
+    with get_connection() as conn:
         cursor = conn.execute("SELECT * FROM accounts ORDER BY name")
         accounts: List[AccountConfig] = []
         for row in cursor.fetchall():
@@ -56,15 +61,11 @@ def load_accounts() -> List[AccountConfig]:
                 ).normalize()
             )
         return accounts
-    finally:
-        conn.close()
 
 
 def save_account(account: AccountConfig) -> None:
-    """Lưu hoặc cập nhật một tài khoản"""
-    init_database()
-    conn = get_connection()
-    try:
+    """Save or update an account"""
+    with get_connection() as conn:
         conn.execute(
             """
             INSERT OR REPLACE INTO accounts (name, client_secret_path, token_path, proxy, updated_at)
@@ -78,30 +79,19 @@ def save_account(account: AccountConfig) -> None:
             ),
         )
         conn.commit()
-    finally:
-        conn.close()
 
 
 def delete_account(name: str) -> None:
-    """Xóa một tài khoản theo tên"""
-    init_database()
-    conn = get_connection()
-    try:
+    """Delete an account by name"""
+    with get_connection() as conn:
         conn.execute("DELETE FROM accounts WHERE name = ?", (name,))
         conn.commit()
-    finally:
-        conn.close()
 
 
 def account_exists(name: str) -> bool:
-    """Kiểm tra tài khoản có tồn tại không"""
-    init_database()
-    conn = get_connection()
-    try:
-        cursor = conn.execute("SELECT COUNT(*) as count FROM accounts WHERE name = ?", (name,))
+    """Check if account exists"""
+    with get_connection() as conn:
+        cursor = conn.execute(
+            "SELECT COUNT(*) as count FROM accounts WHERE name = ?", (name,)
+        )
         return cursor.fetchone()["count"] > 0
-    finally:
-        conn.close()
-
-
-
